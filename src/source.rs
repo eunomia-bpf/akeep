@@ -172,8 +172,7 @@ fn prepare_directory(
         }
         let relative = entry.path().strip_prefix(&item.source_path)?;
         let logical_path = join_logical_path(&item.logical_path, relative)?;
-        let metadata = entry
-            .metadata()
+        let metadata = fs::symlink_metadata(entry.path())
             .with_context(|| format!("failed to inspect {}", entry.path().display()))?;
         let read_path = if snapshot_files {
             snapshot_regular_file(entry.path(), staging)?
