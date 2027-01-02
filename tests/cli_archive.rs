@@ -445,6 +445,8 @@ fn age_vault_encrypts_objects_and_manifests_and_recovers() {
     config.sources.codex_home = Some(temp.path().join("missing-codex"));
     config.sources.grok_home = Some(temp.path().join("missing-grok"));
     config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+    config.sources.omp_home = Some(temp.path().join("missing-omp"));
+    config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
     config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
     config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
@@ -875,6 +877,10 @@ impl Fixture {
         active.sources.codex_home = Some(temp.path().join("missing-codex"));
         active.sources.grok_home = Some(temp.path().join("missing-grok"));
         active.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        active.sources.omp_home = Some(temp.path().join("missing-omp"));
+        active.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
+        active.sources.omp_home = Some(temp.path().join("missing-omp"));
+        active.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         active.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         active.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
         fs::write(&config, toml::to_string_pretty(&active).unwrap()).unwrap();
@@ -929,4 +935,192 @@ fn snapshot_list(fixture: &Fixture) -> Vec<akeep::archive::SnapshotInfo> {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn omp_openclaw_and_custom_extra_dirs_commit_fsck_and_recover() {
+    let temp = TempDir::new().unwrap();
+    let config_path = temp.path().join("config.toml");
+    let vault = temp.path().join("vault");
+    let omp = temp.path().join("omp/agent");
+    let openclaw = temp.path().join("openclaw");
+    let extra = temp.path().join("fleet-mirror");
+
+    fs::create_dir_all(omp.join("sessions/proj")).unwrap();
+    fs::write(omp.join("sessions/proj/turn.jsonl"), b"{\"omp\":1}\n").unwrap();
+    fs::write(omp.join("agent.db"), b"auth-secret-never-archive").unwrap();
+    let omp_hist = rusqlite::Connection::open(omp.join("history.db")).unwrap();
+    omp_hist
+        .execute(
+            "CREATE TABLE history (id INTEGER PRIMARY KEY, prompt TEXT)",
+            [],
+        )
+        .unwrap();
+    omp_hist
+        .execute("INSERT INTO history (prompt) VALUES ('hello omp')", [])
+        .unwrap();
+    drop(omp_hist);
+
+    fs::create_dir_all(openclaw.join("agents/main/sessions")).unwrap();
+    fs::create_dir_all(openclaw.join("agents/main/agent")).unwrap();
+    fs::create_dir_all(openclaw.join("memory")).unwrap();
+    fs::create_dir_all(openclaw.join("cron/runs")).unwrap();
+    fs::create_dir_all(openclaw.join("state")).unwrap();
+    fs::write(
+        openclaw.join("agents/main/sessions/s1.jsonl"),
+        b"{\"openclaw\":true}\n",
+    )
+    .unwrap();
+    fs::write(
+        openclaw.join("agents/main/agent/openclaw-agent.sqlite"),
+        b"auth-never",
+    )
+    .unwrap();
+    fs::write(openclaw.join("state/openclaw.sqlite"), b"auth-never").unwrap();
+    fs::write(openclaw.join("cron/runs/job.jsonl"), b"{\"run\":1}\n").unwrap();
+    let oc_mem = rusqlite::Connection::open(openclaw.join("memory/main.sqlite")).unwrap();
+    oc_mem
+        .execute(
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, body TEXT)",
+            [],
+        )
+        .unwrap();
+    oc_mem
+        .execute("INSERT INTO chunks (body) VALUES ('remembered')", [])
+        .unwrap();
+    drop(oc_mem);
+
+    fs::create_dir_all(extra.join("ws-1/omp-sessions")).unwrap();
+    fs::create_dir_all(extra.join("ws-1/node_modules/bad")).unwrap();
+    fs::write(
+        extra.join("ws-1/omp-sessions/worker.jsonl"),
+        b"{\"worker\":1}\n",
+    )
+    .unwrap();
+    fs::write(extra.join("ws-1/omp-sessions/auth.json"), b"secret").unwrap();
+    fs::write(extra.join("ws-1/node_modules/bad/skip.jsonl"), b"skip").unwrap();
+    let extra_db = rusqlite::Connection::open(extra.join("ws-1/state_5.sqlite")).unwrap();
+    extra_db
+        .execute("CREATE TABLE threads (id INTEGER PRIMARY KEY)", [])
+        .unwrap();
+    extra_db
+        .execute("INSERT INTO threads VALUES (42)", [])
+        .unwrap();
+    drop(extra_db);
+
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "init",
+            "--target",
+            vault.to_str().unwrap(),
+            "--extra-dir",
+            extra.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let mut cfg = akeep::config::Config::load(&config_path).unwrap();
+    cfg.sources.agentsight_home = Some(temp.path().join("missing-agentsight"));
+    cfg.sources.claude_home = Some(temp.path().join("missing-claude"));
+    cfg.sources.codex_home = Some(temp.path().join("missing-codex"));
+    cfg.sources.grok_home = Some(temp.path().join("missing-grok"));
+    cfg.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+    cfg.sources.omp_home = Some(omp);
+    cfg.sources.openclaw_home = Some(openclaw);
+    cfg.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
+    cfg.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
+    fs::write(&config_path, toml::to_string_pretty(&cfg).unwrap()).unwrap();
+
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args(["--config", config_path.to_str().unwrap(), "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("omp"))
+        .stdout(predicate::str::contains("openclaw"))
+        .stdout(predicate::str::contains("custom"));
+
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "commit",
+            "-m",
+            "new providers and custom dirs",
+        ])
+        .assert()
+        .success();
+
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args(["--config", config_path.to_str().unwrap(), "fsck", "HEAD"])
+        .assert()
+        .success();
+
+    let recovered = temp.path().join("recovered");
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "checkout",
+            "HEAD",
+            "--to",
+            recovered.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read(recovered.join("omp/sessions/proj/turn.jsonl")).unwrap(),
+        b"{\"omp\":1}\n"
+    );
+    assert!(!recovered.join("omp/agent.db").exists());
+    let rec_omp = rusqlite::Connection::open(recovered.join("omp/history.db")).unwrap();
+    let prompt: String = rec_omp
+        .query_row("SELECT prompt FROM history", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(prompt, "hello omp");
+
+    assert_eq!(
+        fs::read(recovered.join("openclaw/agents/main/sessions/s1.jsonl")).unwrap(),
+        b"{\"openclaw\":true}\n"
+    );
+    assert_eq!(
+        fs::read(recovered.join("openclaw/cron/runs/job.jsonl")).unwrap(),
+        b"{\"run\":1}\n"
+    );
+    assert!(!recovered.join("openclaw/state/openclaw.sqlite").exists());
+    assert!(!recovered.join("openclaw/agents/main/agent").exists());
+    let rec_oc = rusqlite::Connection::open(recovered.join("openclaw/memory/main.sqlite")).unwrap();
+    let body: String = rec_oc
+        .query_row("SELECT body FROM chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(body, "remembered");
+
+    assert_eq!(
+        fs::read(recovered.join("custom/fleet-mirror/ws-1/omp-sessions/worker.jsonl")).unwrap(),
+        b"{\"worker\":1}\n"
+    );
+    assert!(
+        !recovered
+            .join("custom/fleet-mirror/ws-1/omp-sessions/auth.json")
+            .exists()
+    );
+    assert!(
+        !recovered
+            .join("custom/fleet-mirror/ws-1/node_modules")
+            .exists()
+    );
+    let rec_extra =
+        rusqlite::Connection::open(recovered.join("custom/fleet-mirror/ws-1/state_5.sqlite"))
+            .unwrap();
+    let tid: i64 = rec_extra
+        .query_row("SELECT id FROM threads", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tid, 42);
 }

@@ -13,7 +13,10 @@ use walkdir::WalkDir;
 
 use crate::config::Config;
 use crate::manifest::{ArchivedFileKind, validate_logical_path};
-use crate::providers::{Provider, SourceItem, SourceKind, specifications};
+use crate::providers::{
+    CustomFileKind, Provider, SourceItem, SourceKind, classify_custom_file, is_pruned_custom_dir,
+    specifications,
+};
 
 /// Stable logical path for the per-commit AgentSight activity rollup.
 pub const AGENTSIGHT_ACTIVITY_SUMMARY_PATH: &str = "agentsight/activity-summary.json";
@@ -87,6 +90,15 @@ fn prepare_item(
                 item.kind == SourceKind::SnapshotDirectory,
                 files,
             )
+        }
+        SourceKind::FilteredDirectory => {
+            if !metadata.is_dir() {
+                bail!(
+                    "expected directory source at {}",
+                    item.source_path.display()
+                );
+            }
+            prepare_filtered_directory(item, staging, files)
         }
         SourceKind::File => {
             if !metadata.is_file() {
@@ -186,6 +198,99 @@ fn prepare_directory(
             &metadata,
             ArchivedFileKind::Regular,
         )?);
+    }
+    Ok(())
+}
+
+fn prepare_filtered_directory(
+    item: &SourceItem,
+    staging: &Path,
+    files: &mut Vec<PreparedFile>,
+) -> Result<()> {
+    let walker = WalkDir::new(&item.source_path)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_symlink() {
+                return false;
+            }
+            if entry.file_type().is_dir() {
+                return !entry.file_name().to_str().is_some_and(is_pruned_custom_dir);
+            }
+            true
+        });
+
+    for entry in walker {
+        let entry = entry.with_context(|| {
+            format!(
+                "failed while walking custom source directory {}",
+                item.source_path.display()
+            )
+        })?;
+        if entry.path() == item.source_path {
+            continue;
+        }
+        if entry.file_type().is_symlink() || entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Some(file_name) = entry.file_name().to_str() else {
+            continue;
+        };
+        let Some(file_kind) = classify_custom_file(file_name) else {
+            continue;
+        };
+        let relative = entry.path().strip_prefix(&item.source_path)?;
+        let logical_path = join_logical_path(&item.logical_path, relative)?;
+        let metadata = fs::symlink_metadata(entry.path())
+            .with_context(|| format!("failed to inspect {}", entry.path().display()))?;
+
+        match file_kind {
+            CustomFileKind::Regular => {
+                files.push(prepared_regular(
+                    item.provider,
+                    entry.path().to_path_buf(),
+                    logical_path,
+                    &metadata,
+                    ArchivedFileKind::Regular,
+                )?);
+            }
+            CustomFileKind::Sqlite => {
+                let staged = staging.join(format!("{}.sqlite", uuid::Uuid::new_v4()));
+                match snapshot_sqlite(entry.path(), &staged, AGENTSIGHT_SQLITE_BUSY_BUDGET) {
+                    Ok(()) => {
+                        files.push(prepared_regular(
+                            item.provider,
+                            staged,
+                            logical_path,
+                            &metadata,
+                            ArchivedFileKind::SqliteSnapshot,
+                        )?);
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "warning: SQLite snapshot failed for custom source {} ({error:#}); archiving raw bytes",
+                            entry.path().display()
+                        );
+                        let _ = fs::remove_file(&staged);
+                        let fallback = snapshot_regular_file(entry.path(), staging)?;
+                        files.push(prepared_regular(
+                            item.provider,
+                            fallback,
+                            logical_path,
+                            &metadata,
+                            ArchivedFileKind::Regular,
+                        )?);
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1635,6 +1740,8 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
@@ -1662,6 +1769,8 @@ mod tests {
         config.sources.codex_home = Some(codex);
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
@@ -1822,6 +1931,8 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
@@ -1977,6 +2088,8 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
@@ -2139,11 +2252,72 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
         let files = prepare_files(&config, &staging).unwrap();
         assert!(files.is_empty());
+    }
+
+    #[test]
+    fn custom_filtered_directory_prunes_excludes_and_snapshots_sqlite() {
+        let temp = TempDir::new().unwrap();
+        let extra = temp.path().join("extra-sessions");
+        let staging = temp.path().join("staging");
+        fs::create_dir_all(extra.join("ws-a/sessions")).unwrap();
+        fs::create_dir_all(extra.join("ws-a/node_modules/pkg")).unwrap();
+        fs::create_dir_all(extra.join("ws-a/target/debug")).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+
+        fs::write(extra.join("ws-a/sessions/turn.jsonl"), b"{\"ok\":true}\n").unwrap();
+        fs::write(extra.join("ws-a/sessions/auth-token.jsonl"), b"secret").unwrap();
+        fs::write(extra.join("ws-a/node_modules/pkg/ignored.jsonl"), b"nope").unwrap();
+        fs::write(extra.join("ws-a/target/debug/ignored.jsonl"), b"nope").unwrap();
+
+        let valid_db = extra.join("ws-a/state_5.sqlite");
+        let conn = Connection::open(&valid_db).unwrap();
+        conn.execute("CREATE TABLE t (v TEXT)", []).unwrap();
+        conn.execute("INSERT INTO t VALUES ('ok')", []).unwrap();
+        drop(conn);
+        fs::write(extra.join("ws-a/state_5.sqlite-wal"), b"wal").unwrap();
+        fs::write(extra.join("ws-a/torn.sqlite"), b"not-a-valid-sqlite-header").unwrap();
+
+        let mut config = sample_config(temp.path().join("vault"));
+        config.sources.agentsight_home = Some(temp.path().join("missing-agentsight"));
+        config.sources.claude_home = Some(temp.path().join("missing-claude"));
+        config.sources.codex_home = Some(temp.path().join("missing-codex"));
+        config.sources.grok_home = Some(temp.path().join("missing-grok"));
+        config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
+        config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
+        config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
+        config.sources.extra_dirs = vec![extra];
+
+        let files = prepare_files(&config, &staging).unwrap();
+        let logical: Vec<_> = files
+            .iter()
+            .map(|file| (file.logical_path.as_str(), file.kind))
+            .collect();
+        assert_eq!(
+            logical,
+            vec![
+                (
+                    "custom/extra-sessions/ws-a/sessions/turn.jsonl",
+                    ArchivedFileKind::Regular
+                ),
+                (
+                    "custom/extra-sessions/ws-a/state_5.sqlite",
+                    ArchivedFileKind::SqliteSnapshot
+                ),
+                (
+                    "custom/extra-sessions/ws-a/torn.sqlite",
+                    ArchivedFileKind::Regular
+                ),
+            ]
+        );
     }
 
     fn sample_config(target: PathBuf) -> Config {

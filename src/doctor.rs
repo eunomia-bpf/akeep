@@ -6,7 +6,10 @@ use walkdir::WalkDir;
 
 use crate::config::{Config, TargetConfig};
 use crate::crypto::CryptoContext;
-use crate::providers::{Provider, ProviderSpec, SourceItem, SourceKind, specifications};
+use crate::providers::{
+    CustomFileKind, Provider, ProviderSpec, SourceItem, SourceKind, classify_custom_file,
+    is_pruned_custom_dir, specifications,
+};
 use crate::resources::{
     RESOURCE_RESERVE_BYTES, S3_UPLOAD_BATCH_BYTES, archive_workers, available_disk_bytes,
     available_memory_bytes, cpu_threads, estimated_peak_memory_bytes,
@@ -65,6 +68,8 @@ pub struct ItemInventory {
     pub largest_file_bytes: u64,
     pub skipped_symlinks: u64,
     pub errors: Vec<String>,
+    #[serde(skip)]
+    pub staging_bytes: u64,
 }
 
 pub fn inspect(config_path: &Path, config: &Config) -> DoctorReport {
@@ -218,13 +223,11 @@ pub fn inspect(config_path: &Path, config: &Config) -> DoctorReport {
         .iter()
         .zip(&providers)
         .flat_map(|(spec, provider)| spec.items.iter().zip(&provider.items))
-        .filter(|(item, _)| {
-            matches!(
-                item.kind,
-                SourceKind::SnapshotDirectory | SourceKind::Sqlite
-            )
+        .map(|(item, inventory)| match item.kind {
+            SourceKind::SnapshotDirectory | SourceKind::Sqlite => inventory.logical_bytes,
+            SourceKind::FilteredDirectory => inventory.staging_bytes,
+            SourceKind::Directory | SourceKind::File => 0,
         })
-        .map(|(_, inventory)| inventory.logical_bytes)
         .sum::<u64>();
     let upload_staging_bytes = match &config.target {
         TargetConfig::S3 { .. } => S3_UPLOAD_BATCH_BYTES.max(largest_file_bytes),
@@ -425,6 +428,7 @@ fn inventory_item(item: &SourceItem) -> ItemInventory {
             largest_file_bytes: 0,
             skipped_symlinks: 0,
             errors: Vec::new(),
+            staging_bytes: 0,
         };
     }
 
@@ -438,6 +442,7 @@ fn inventory_item(item: &SourceItem) -> ItemInventory {
             largest_file_bytes: 0,
             skipped_symlinks: 1,
             errors: vec!["top-level source is a symlink; refusing to follow it".to_string()],
+            staging_bytes: 0,
         },
         Ok(metadata) if metadata.is_file() => ItemInventory {
             source_path: item.source_path.clone(),
@@ -448,8 +453,15 @@ fn inventory_item(item: &SourceItem) -> ItemInventory {
             largest_file_bytes: metadata.len(),
             skipped_symlinks: 0,
             errors: Vec::new(),
+            staging_bytes: 0,
         },
-        Ok(metadata) if metadata.is_dir() => inventory_directory(item),
+        Ok(metadata) if metadata.is_dir() => {
+            if item.kind == SourceKind::FilteredDirectory {
+                inventory_filtered_directory(item)
+            } else {
+                inventory_directory(item)
+            }
+        }
         Ok(_) => ItemInventory {
             source_path: item.source_path.clone(),
             logical_path: item.logical_path.clone(),
@@ -459,6 +471,7 @@ fn inventory_item(item: &SourceItem) -> ItemInventory {
             largest_file_bytes: 0,
             skipped_symlinks: 0,
             errors: vec!["source is neither a regular file nor a directory".to_string()],
+            staging_bytes: 0,
         },
         Err(error) => ItemInventory {
             source_path: item.source_path.clone(),
@@ -469,6 +482,7 @@ fn inventory_item(item: &SourceItem) -> ItemInventory {
             largest_file_bytes: 0,
             skipped_symlinks: 0,
             errors: vec![format!("could not inspect source: {error}")],
+            staging_bytes: 0,
         },
     }
 }
@@ -507,6 +521,70 @@ fn inventory_directory(item: &SourceItem) -> ItemInventory {
         largest_file_bytes,
         skipped_symlinks,
         errors,
+        staging_bytes: 0,
+    }
+}
+
+fn inventory_filtered_directory(item: &SourceItem) -> ItemInventory {
+    let mut file_count = 0;
+    let mut logical_bytes = 0;
+    let mut skipped_symlinks = 0;
+    let mut largest_file_bytes = 0;
+    let mut staging_bytes = 0u64;
+    let mut errors = Vec::new();
+
+    let walker = WalkDir::new(&item.source_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                return !entry.file_name().to_str().is_some_and(is_pruned_custom_dir);
+            }
+            true
+        });
+
+    for entry in walker {
+        match entry {
+            Ok(entry) if entry.file_type().is_symlink() => {
+                skipped_symlinks += 1;
+            }
+            Ok(entry) if entry.file_type().is_file() => {
+                let Some(file_name) = entry.file_name().to_str() else {
+                    continue;
+                };
+                let Some(kind) = classify_custom_file(file_name) else {
+                    continue;
+                };
+                match entry.metadata() {
+                    Ok(metadata) => {
+                        file_count += 1;
+                        logical_bytes += metadata.len();
+                        largest_file_bytes = largest_file_bytes.max(metadata.len());
+                        if kind == CustomFileKind::Sqlite {
+                            staging_bytes = staging_bytes.saturating_add(metadata.len());
+                        }
+                    }
+                    Err(error) => errors.push(format!("{}: {error}", entry.path().display())),
+                }
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+
+    ItemInventory {
+        source_path: item.source_path.clone(),
+        logical_path: item.logical_path.clone(),
+        exists: true,
+        file_count,
+        logical_bytes,
+        largest_file_bytes,
+        skipped_symlinks,
+        errors,
+        staging_bytes,
     }
 }
 
@@ -579,6 +657,8 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 
@@ -613,6 +693,8 @@ mod tests {
         config.sources.codex_home = Some(temp.path().join("missing-codex"));
         config.sources.grok_home = Some(temp.path().join("missing-grok"));
         config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+        config.sources.omp_home = Some(temp.path().join("missing-omp"));
+        config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
         config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
         config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
 

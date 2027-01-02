@@ -38,6 +38,8 @@ fn archives_and_recovers_a_multichunk_scale_fixture_incrementally() {
     active.sources.codex_home = Some(temp.path().join("missing-codex"));
     active.sources.grok_home = Some(temp.path().join("missing-grok"));
     active.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+    active.sources.omp_home = Some(temp.path().join("missing-omp"));
+    active.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
     active.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
     active.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
     fs::write(&config, toml::to_string_pretty(&active).unwrap()).unwrap();

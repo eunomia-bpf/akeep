@@ -11,9 +11,12 @@ CI uses synthetic fixtures and never contains private sessions.
 | --- | --- | --- | --- |
 | AgentSight | `agentsight/` | Weekly `monitor/monitor-YYYY-Www.db` SQLite databases; `activity-summary.json` rollup | Live DBs are snapshotted with the SQLite online backup API (WAL/SHM never archived as separate objects). Invalid or busy DBs are skipped with a warning rather than failing the commit |
 | Claude Code | `claude-code/` | `projects`, `sessions`, `file-history`, `plans`, `commands`, `tasks`, `todos`, `shell-snapshots`, `session-env`, `backups`, `history.jsonl` | Rotating shell/task state is staged early; symlinks are not followed |
-| Codex CLI | `codex/` | `sessions`, `attachments`, `memories`, `shell_snapshots`, `automations`, `history.jsonl`, `session_index.jsonl`, state/log/goals/memories databases | Rotating shell/automation state is staged early; SQLite uses the backup API plus `integrity_check` |
+| Codex CLI | `codex/` | `sessions`, `attachments`, `memories`, `shell_snapshots`, `automations`, `history.jsonl`, `session_index.jsonl`, `state_*.sqlite`, `logs_*.sqlite`, `goals_*.sqlite`, `memories_*.sqlite`, `thread_history_*.sqlite` | Rotating shell/automation state is staged early; SQLite uses the backup API plus `integrity_check` |
+| Custom Directories | `custom/` | Filtered session transcripts (`*.jsonl`, session index JSON) and SQLite databases discovered under `[sources].extra_dirs` / `AKEEP_EXTRA_DIRS` | Prunes build/cache/worktree directories, excludes credential filenames and SQLite sidecars, and uses the SQLite backup API with raw-file fallback if a custom database is unreadable as SQLite |
 | Grok CLI | `grok/` | `sessions`, `active_sessions.json`, `worktrees.db` | SQLite backup API for `worktrees.db` |
 | Kimi Code | `kimi-code/` | `sessions`, `user-history`, `session_index.jsonl`, `workspaces.json` | Immutable/append-only files are read without following symlinks |
+| OMP | `omp/` | `sessions`, `terminal-sessions`, `blobs`, `history.db`, `history.jsonl`, `sessions.jsonl` | SQLite backup API for `history.db`; excludes `agent.db` (credentials), caches, and model config |
+| OpenClaw | `openclaw/` | `agents/*/sessions`, `memory/*.sqlite`, `cron/runs` | SQLite backup API for `memory/*.sqlite`; excludes `credentials`, `identity`, `state/`, `openclaw.json`, and `agents/*/agent` |
 | OpenCode | `opencode/` | `opencode.db`, `storage`, `prompt-history.jsonl` | SQLite backup API for `opencode.db` |
 
 ### AgentSight details
@@ -106,7 +109,10 @@ variables are useful for isolated tests:
 | Claude Code | `CLAUDE_CONFIG_DIR` | `CLAUDE_HOME` |
 | Codex CLI | `CODEX_HOME` | — |
 | Grok CLI | `GROK_HOME` | — |
+| Custom Directories | `AKEEP_EXTRA_DIRS` | — |
 | Kimi Code | `KIMI_CODE_HOME` | — |
+| OMP | `PI_CODING_AGENT_DIR` | `OMP_HOME` |
+| OpenClaw | `OPENCLAW_HOME` | `OPENCLAW_STATE_DIR` |
 | OpenCode | `OPENCODE_SHARE_DIR`, `OPENCODE_STATE_DIR` | — |
 
 Without an override, adapters use the provider's conventional locations under

@@ -4,12 +4,12 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 
 use crate::archive;
-use crate::config::{self, EncryptionMode, TargetConfig};
+use crate::config::{self, EncryptionMode, SourceOverrides, TargetConfig};
 use crate::crypto;
 use crate::doctor;
 use crate::handoff::{self, HandoffRequest};
 use crate::providers::Provider;
-use crate::scheduler;
+use crate::scheduler::{self, ScheduleCadence};
 use crate::vault::Vault;
 
 #[derive(Debug, Parser)]
@@ -131,6 +131,10 @@ pub struct InitArgs {
     /// Existing age X25519 identity file; otherwise a new recovery identity is generated.
     #[arg(long, value_name = "FILE", requires = "encryption")]
     pub age_identity_file: Option<PathBuf>,
+
+    /// Extra directory to scan for custom session files; repeat for multiple directories.
+    #[arg(long = "extra-dir", value_name = "DIRECTORY")]
+    pub extra_dirs: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -234,8 +238,12 @@ pub struct CloneArgs {
 pub enum ScheduleCommand {
     /// Install and start a persistent systemd user timer.
     Install {
+        /// Schedule one commit each day.
+        #[arg(long, conflicts_with = "weekly", required_unless_present = "weekly")]
+        daily: bool,
+
         /// Schedule one commit each week.
-        #[arg(long, required = true)]
+        #[arg(long, conflicts_with = "daily", required_unless_present = "daily")]
         weekly: bool,
 
         /// Emit stable machine-readable output.
@@ -330,13 +338,29 @@ pub fn run(cli: Cli) -> Result<()> {
                     path: args.target.unwrap_or(config::default_vault_path()?),
                 }
             };
+            let mut extra_dirs = Vec::with_capacity(args.extra_dirs.len());
+            for dir in &args.extra_dirs {
+                let resolved = config::resolve_extra_dir(dir)?;
+                if !extra_dirs.contains(&resolved) {
+                    extra_dirs.push(resolved);
+                }
+            }
+            let sources = SourceOverrides {
+                extra_dirs,
+                ..SourceOverrides::default()
+            };
             let prepared = crypto::prepare_encryption(
                 args.encryption,
                 &config_path,
                 args.age_identity_file.as_deref(),
             )?;
             let generated_identity = prepared.generated_identity_file.clone();
-            let created = match config::initialize(&config_path, target, prepared.config) {
+            let created = match config::initialize_with_sources(
+                &config_path,
+                target,
+                prepared.config,
+                sources,
+            ) {
                 Ok(created) => created,
                 Err(error) => {
                     if let Some(path) = generated_identity {
@@ -389,6 +413,9 @@ pub fn run(cli: Cli) -> Result<()> {
                 }
             }
             println!("Encryption: {}", created.encryption.mode);
+            for dir in &created.sources.extra_dirs {
+                println!("Extra directory: {}", dir.display());
+            }
             if let Some(path) = created.encryption.identity_file {
                 println!("Recovery identity: {}", path.display());
                 println!("Back up this identity separately; losing it makes recovery impossible.");
@@ -551,11 +578,20 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Schedule { command } => {
             let active = config::Config::load(&config_path)?;
             let (action, report, json) = match command {
-                ScheduleCommand::Install { weekly, json } => {
-                    debug_assert!(weekly);
+                ScheduleCommand::Install {
+                    daily,
+                    weekly,
+                    json,
+                } => {
+                    let cadence = if daily {
+                        ScheduleCadence::Daily
+                    } else {
+                        debug_assert!(weekly);
+                        ScheduleCadence::Weekly
+                    };
                     (
                         "Installed",
-                        scheduler::install(&config_path, &active)?,
+                        scheduler::install(&config_path, &active, cadence)?,
                         json,
                     )
                 }

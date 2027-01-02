@@ -255,6 +255,10 @@ fn isolated_command(root: impl AsRef<Path>, config: &Path) -> Command {
         .env("CODEX_HOME", root.join("missing-codex"))
         .env("GROK_HOME", root.join("missing-grok"))
         .env("KIMI_CODE_HOME", root.join("missing-kimi"))
+        .env("PI_CODING_AGENT_DIR", root.join("missing-omp"))
+        .env("OMP_HOME", root.join("missing-omp-home"))
+        .env("OPENCLAW_HOME", root.join("missing-openclaw"))
+        .env("AKEEP_EXTRA_DIRS", "")
         .env("OPENCODE_SHARE_DIR", root.join("missing-opencode-share"))
         .env("OPENCODE_STATE_DIR", root.join("missing-opencode-state"))
         .args(["--config", config.to_str().unwrap()]);

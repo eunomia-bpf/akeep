@@ -187,6 +187,8 @@ If upgrading from a build whose generated service invoked the former `backup`
 command, reinstall the timer immediately after replacing the binary:
 
 ```console
+akeep schedule install --daily
+# or
 akeep schedule install --weekly
 ```
 
@@ -237,7 +239,7 @@ scratch recovery, repository cloning, and Linux scheduled commits. See the
 compatibility matrix for the provider data included by each adapter.
 
 Supported providers include Claude Code, Codex CLI, Grok CLI, Kimi Code,
-OpenCode, and AgentSight (weekly monitor SQLite databases plus a privacy-safe
+OMP, OpenClaw, OpenCode, custom extra session directories (`--extra-dir`), and AgentSight (weekly monitor SQLite databases plus a privacy-safe
 `agentsight/activity-summary.json` rollup for dashboards — aggregates, a
 downsampled activity series, capped per-session CPU shapes, and a program
 basename histogram; never paths, command lines, or hostnames). Field-level

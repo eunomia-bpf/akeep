@@ -4,8 +4,27 @@ All notable changes are documented here. Akeep follows Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
 
+- OMP (`oh-my-pi`) provider (`PI_CODING_AGENT_DIR` / `OMP_HOME` / `~/.omp/agent`)
+  archiving `sessions/`, `terminal-sessions/`, `blobs/`, `history.db`,
+  `history.jsonl`, and `sessions.jsonl` while excluding credential-bearing
+  `agent.db` and runtime caches.
+- OpenClaw provider (`OPENCLAW_HOME` / `OPENCLAW_STATE_DIR` / `~/.openclaw`)
+  archiving `agents/*/sessions`, `memory/*.sqlite`, and `cron/runs` while
+  excluding credentials, device identities, `state/`, and `agents/*/agent`.
+- Custom session directory support (`Provider::Custom`, repeatable
+  `akeep init --extra-dir DIRECTORY`, `[sources].extra_dirs`, and
+  `AKEEP_EXTRA_DIRS`) with automatic build/cache directory pruning, credential
+  filename exclusion, and SQLite online-backup snapshots.
+- Dynamic Codex SQLite discovery (`state_*.sqlite`, `logs_*.sqlite`,
+  `goals_*.sqlite`, `memories_*.sqlite`, `thread_history_*.sqlite`).
+- Daily systemd user timer cadence via `akeep schedule install --daily` in
+  addition to `--weekly`.
+- Static Linux musl release archives (`x86_64-unknown-linux-musl` and
+  `aarch64-unknown-linux-musl`) for distribution-independent installation.
 - AgentSight provider for weekly `~/.agentsight/monitor/monitor-*.db` databases,
   with SQLite online-backup snapshots for live WAL databases and a privacy-safe
   per-commit `agentsight/activity-summary.json` rollup.
@@ -105,7 +124,8 @@ All notable changes are documented here. Akeep follows Semantic Versioning.
 - Product positioning now leads with privacy-first version history for agents;
   integrity checks and exact recovery remain core mechanisms.
 
-[Unreleased]: https://github.com/eunomia-bpf/akeep/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/eunomia-bpf/akeep/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/eunomia-bpf/akeep/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/eunomia-bpf/akeep/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eunomia-bpf/akeep/compare/v0.1.0-alpha.1...v0.1.0
 [0.1.0-alpha.1]: https://github.com/eunomia-bpf/akeep/releases/tag/v0.1.0-alpha.1

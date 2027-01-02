@@ -124,9 +124,16 @@ claude_home = "/home/me/.claude"
 codex_home = "/home/me/.codex"
 grok_home = "/home/me/.grok"
 kimi_home = "/home/me/.kimi-code"
+omp_home = "/home/me/.omp/agent"
+openclaw_home = "/home/me/.openclaw"
 opencode_share = "/home/me/.local/share/opencode"
 opencode_state = "/home/me/.local/state/opencode"
+extra_dirs = ["/path/to/custom-sessions"]
 ```
+
+Extra session directories can also be supplied during initialization with
+repeatable `--extra-dir DIRECTORY` flags or temporarily via `AKEEP_EXTRA_DIRS`
+(colon-separated absolute paths on Unix).
 
 Run `akeep status` after editing. Its JSON form is suitable for monitoring:
 

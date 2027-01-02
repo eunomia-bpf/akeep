@@ -22,6 +22,10 @@ run_akeep() {
         CODEX_HOME="$AKEEP_DEMO_ROOT/codex" \
         GROK_HOME="$AKEEP_DEMO_ROOT/grok" \
         KIMI_CODE_HOME="$AKEEP_DEMO_ROOT/kimi" \
+        PI_CODING_AGENT_DIR="$AKEEP_DEMO_ROOT/omp" \
+        OMP_HOME="$AKEEP_DEMO_ROOT/omp" \
+        OPENCLAW_HOME="$AKEEP_DEMO_ROOT/openclaw" \
+        AKEEP_EXTRA_DIRS="" \
         OPENCODE_SHARE_DIR="$AKEEP_DEMO_ROOT/opencode-share" \
         OPENCODE_STATE_DIR="$AKEEP_DEMO_ROOT/opencode-state" \
         "$AKEEP_DEMO_BIN" --config "$AKEEP_DEMO_CONFIG" "$@"
@@ -33,6 +37,8 @@ mkdir -p \
     "$AKEEP_DEMO_ROOT/codex/sessions" \
     "$AKEEP_DEMO_ROOT/grok/sessions" \
     "$AKEEP_DEMO_ROOT/kimi/sessions" \
+    "$AKEEP_DEMO_ROOT/omp/sessions" \
+    "$AKEEP_DEMO_ROOT/openclaw/agents/main/sessions" \
     "$AKEEP_DEMO_ROOT/opencode-share/storage" \
     "$AKEEP_DEMO_ROOT/opencode-state"
 
@@ -44,6 +50,10 @@ printf '%s\n' '{"message":"grok fixture"}' \
     > "$AKEEP_DEMO_ROOT/grok/sessions/session.jsonl"
 printf '%s\n' '{"message":"kimi fixture"}' \
     > "$AKEEP_DEMO_ROOT/kimi/sessions/session.jsonl"
+printf '%s\n' '{"message":"omp fixture"}' \
+    > "$AKEEP_DEMO_ROOT/omp/sessions/session.jsonl"
+printf '%s\n' '{"message":"openclaw fixture"}' \
+    > "$AKEEP_DEMO_ROOT/openclaw/agents/main/sessions/session.jsonl"
 printf '%s\n' '{"message":"opencode fixture"}' \
     > "$AKEEP_DEMO_ROOT/opencode-share/storage/session.json"
 # Create a minimal AgentSight weekly monitor DB for discovery/demo coverage.
@@ -99,7 +109,7 @@ PY
 printf '%s\n' '==> Initialize a local plaintext demo vault'
 "$AKEEP_DEMO_BIN" --config "$AKEEP_DEMO_CONFIG" init --target "$AKEEP_DEMO_VAULT"
 
-printf '%s\n' '==> Discover six providers'
+printf '%s\n' '==> Discover supported providers'
 run_akeep status
 
 printf '%s\n' '==> Commit two versions, diff, check, and restore'
@@ -124,6 +134,12 @@ cmp \
 cmp \
     "$AKEEP_DEMO_ROOT/kimi/sessions/session.jsonl" \
     "$AKEEP_DEMO_RECOVERY/kimi-code/sessions/session.jsonl"
+cmp \
+    "$AKEEP_DEMO_ROOT/omp/sessions/session.jsonl" \
+    "$AKEEP_DEMO_RECOVERY/omp/sessions/session.jsonl"
+cmp \
+    "$AKEEP_DEMO_ROOT/openclaw/agents/main/sessions/session.jsonl" \
+    "$AKEEP_DEMO_RECOVERY/openclaw/agents/main/sessions/session.jsonl"
 cmp \
     "$AKEEP_DEMO_ROOT/opencode-share/storage/session.json" \
     "$AKEEP_DEMO_RECOVERY/opencode/storage/session.json"

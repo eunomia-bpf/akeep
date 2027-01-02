@@ -114,9 +114,15 @@ pub struct SourceOverrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kimi_home: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub omp_home: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub openclaw_home: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_share: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_state: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_dirs: Vec<PathBuf>,
 }
 
 impl Config {
@@ -245,6 +251,17 @@ impl Config {
                 }
             }
         }
+        for directory in &self.sources.extra_dirs {
+            if directory.as_os_str().is_empty() {
+                bail!("sources.extra_dirs entries must not be empty");
+            }
+            if !directory.is_absolute() {
+                bail!(
+                    "sources.extra_dirs entry must be absolute: {}",
+                    directory.display()
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -276,6 +293,15 @@ pub fn initialize(
     config_path: &Path,
     target: TargetConfig,
     encryption: EncryptionConfig,
+) -> Result<Config> {
+    initialize_with_sources(config_path, target, encryption, SourceOverrides::default())
+}
+
+pub fn initialize_with_sources(
+    config_path: &Path,
+    target: TargetConfig,
+    encryption: EncryptionConfig,
+    sources: SourceOverrides,
 ) -> Result<Config> {
     if config_path.exists() {
         bail!(
@@ -377,7 +403,7 @@ pub fn initialize(
             workers: None,
         },
         encryption,
-        sources: SourceOverrides::default(),
+        sources,
     };
     config.validate()?;
     write_new(config_path, &config)?;
@@ -398,6 +424,41 @@ pub fn write_new(path: &Path, config: &Config) -> Result<()> {
         .with_context(|| format!("configuration path {} has no parent", path.display()))?;
     create_private_directory(parent)?;
     write_private_new_file(path, toml::to_string_pretty(config)?.as_bytes())
+}
+
+pub fn resolve_extra_dir(path: &Path) -> Result<PathBuf> {
+    if path.as_os_str().is_empty() {
+        bail!("extra directory path must not be empty");
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .context("could not determine current working directory")?
+            .join(path)
+    };
+    if absolute.exists() {
+        return fs::canonicalize(&absolute)
+            .with_context(|| format!("failed to resolve extra directory {}", path.display()));
+    }
+    let mut missing = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while !ancestor.exists() {
+        let Some(name) = ancestor.file_name() else {
+            return Ok(absolute);
+        };
+        missing.push(name.to_os_string());
+        let Some(parent) = ancestor.parent() else {
+            return Ok(absolute);
+        };
+        ancestor = parent;
+    }
+    let mut resolved = fs::canonicalize(ancestor)
+        .with_context(|| format!("failed to resolve extra directory {}", path.display()))?;
+    for component in missing.iter().rev() {
+        resolved.push(component);
+    }
+    Ok(resolved)
 }
 
 fn absolute_directory(path: &Path) -> Result<PathBuf> {
@@ -501,6 +562,25 @@ mod tests {
     #[test]
     fn round_trips_toml() {
         let config = sample_config();
+        let encoded = toml::to_string_pretty(&config).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded, config);
+    }
+
+    #[test]
+    fn rejects_relative_extra_dir() {
+        let mut config = sample_config();
+        config.sources.extra_dirs = vec![PathBuf::from("relative/sessions")];
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn round_trips_extra_dirs_and_new_provider_overrides() {
+        let mut config = sample_config();
+        config.sources.omp_home = Some(PathBuf::from("/sources/omp/agent"));
+        config.sources.openclaw_home = Some(PathBuf::from("/sources/openclaw"));
+        config.sources.extra_dirs = vec![PathBuf::from("/backup/current")];
+        config.validate().unwrap();
         let encoded = toml::to_string_pretty(&config).unwrap();
         let decoded: Config = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded, config);

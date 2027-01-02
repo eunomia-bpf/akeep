@@ -123,3 +123,59 @@ fn failed_remote_init_does_not_leave_a_configuration() {
 
     assert!(!config.exists());
 }
+
+#[test]
+fn init_accepts_repeatable_extra_dirs_and_validates_schedule_flags() {
+    let temp = TempDir::new().unwrap();
+    let config = temp.path().join("config.toml");
+    let vault = temp.path().join("vault");
+    let extra_a = temp.path().join("extra-a");
+    let extra_b = temp.path().join("extra-b");
+    fs::create_dir_all(&extra_a).unwrap();
+    fs::create_dir_all(&extra_b).unwrap();
+
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "init",
+            "--target",
+            vault.to_str().unwrap(),
+            "--extra-dir",
+            extra_a.to_str().unwrap(),
+            "--extra-dir",
+            extra_b.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Extra directory:"));
+
+    let parsed = akeep::config::Config::load(&config).unwrap();
+    assert_eq!(
+        parsed.sources.extra_dirs,
+        vec![
+            extra_a.canonicalize().unwrap(),
+            extra_b.canonicalize().unwrap(),
+        ]
+    );
+
+    // --daily and --weekly are mutually exclusive, and one is required.
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "schedule",
+            "install",
+            "--daily",
+            "--weekly",
+        ])
+        .assert()
+        .failure();
+    Command::cargo_bin("akeep")
+        .unwrap()
+        .args(["--config", config.to_str().unwrap(), "schedule", "install"])
+        .assert()
+        .failure();
+}

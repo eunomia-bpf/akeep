@@ -31,6 +31,8 @@ fn doctor_reports_discovered_providers_as_json() {
     config.sources.codex_home = Some(temp.path().join("missing-codex"));
     config.sources.grok_home = Some(temp.path().join("missing-grok"));
     config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+    config.sources.omp_home = Some(temp.path().join("missing-omp"));
+    config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
     config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
     config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
@@ -80,6 +82,8 @@ fn doctor_fails_when_target_overlaps_a_source() {
     config.sources.codex_home = Some(temp.path().join("missing-codex"));
     config.sources.grok_home = Some(temp.path().join("missing-grok"));
     config.sources.kimi_home = Some(temp.path().join("missing-kimi"));
+    config.sources.omp_home = Some(temp.path().join("missing-omp"));
+    config.sources.openclaw_home = Some(temp.path().join("missing-openclaw"));
     config.sources.opencode_share = Some(temp.path().join("missing-opencode-share"));
     config.sources.opencode_state = Some(temp.path().join("missing-opencode-state"));
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
